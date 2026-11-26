@@ -8,9 +8,12 @@ A daily security email for one Ubuntu server. It starts with a **WHAT TO DO** li
 - **Kernel:** the running kernel compared with the newest installed one (is a reboot needed?), and Livepatch status.
 - **Docker images:** a table from docker-scanner with Status, App, Container (running, exited with its code, not created), Image, Running (the version) and Set tag to, sorted by compose folder. In the HTML email, each row's notes sit on a full-width line under it so the table fits the page. Images with nothing to report are listed under the table, and it says when they are all running. Each security issue is listed once: on its service, or on a row of its own for an issue about the whole compose file, such as a missing `.env`.
 
+- **Host apps:** MediaWiki, Roundcube and phpMyAdmin installed from upstream release tarballs (apt never updates them), compared with the newest release in their branch. Only the apps whose folder is set (`MEDIAWIKI_DIR`, `ROUNDCUBE_DIR`, `PHPMYADMIN_DIR`) are checked; with none set, the section is left out.
+- **Logins refused:** 401 responses in the last 24 hours on the sites in `AUTH_SITES`, read from Caddy's JSON access log in `CADDY_LOG_DIR`, per `client_ip`. Split into wrong passwords (a password was sent) and no password (the normal prompt, or a scanner trying paths). An IP with `LOGIN_FAIL_WARN` or more wrong passwords that never logged in shows WORTH A LOOK, and WHAT TO DO adds `LOGIN_BLOCK_HINT` if set. Left out unless `AUTH_SITES` and `CADDY_LOG_DIR` are both set.
+
 The subject line starts with ATTENTION, WORTH A LOOK or ALL CLEAR. The email has a plain-text part and an HTML part.
 
-It isn't in cron. `security-report.timer` runs it every day at 08:00 America/Denver. With `Persistent=true`, a run missed while the server was off happens at the next boot.
+It isn't in cron. `security-report.timer` runs it every day at 06:00 America/Denver. With `Persistent=true`, a run missed while the server was off happens at the next boot.
 
 ## Files
 
@@ -45,6 +48,13 @@ Run it as root. Every mode runs `apt-get update` first.
 | `DOCKER_SCANNER_ENV` | `/root/docker-scanner/.env` | docker-scanner's settings file. The script reads `SCANNER` (path to the binary), `SCAN_DIR` (folder with the compose apps) and `SAFE_DAYS` (default 3). Set it to empty (`DOCKER_SCANNER_ENV=`) to leave out the Docker section. |
 | `MAX_LIST_LAG_HOURS` | `24` | Warn when the local package lists are this many hours behind Ubuntu's |
 | `UBUNTU_ARCHIVE` | `http://archive.ubuntu.com/ubuntu` | Where to compare the package lists against |
+| `AUTH_SITES` | empty | Password-protected sites for Logins refused, space-separated; `host/path` limits one to a path |
+| `CADDY_LOG_DIR` | empty | Folder with Caddy's JSON `access.log` (rotated files are read too) |
+| `LOGIN_FAIL_WARN` | `10` | Wrong passwords from one IP in 24 hours before it shows WORTH A LOOK |
+| `LOGIN_BLOCK_HINT` | empty | Text added to the WHAT TO DO line for such an IP, such as where to block it |
+| `MEDIAWIKI_DIR`, `ROUNDCUBE_DIR`, `PHPMYADMIN_DIR` | empty | Install folders of the host apps to check |
+| `HOSTAPP_STEPS` | empty | Where WHAT TO DO points for host app update steps |
+| `HOSTAPP_HOLD` | empty | Host app releases not to recommend, one `app=version\|reason` per line |
 
 ## Install on a new machine
 
@@ -63,7 +73,7 @@ It needs Ubuntu: it reads the release codename from `/etc/os-release` and uses U
    install -m 644 security-report.service security-report.timer /etc/systemd/system/
    ```
 3. **Edit `config`:** set `MAILTO` and `MAILFROM` for the new machine. Add `DOCKER_SCANNER_ENV=` if it has no docker-scanner. If it does, docker-scanner is installed separately (it's in `/root/docker-scanner/` here) and its `.env` must set `SCANNER` and `SCAN_DIR`.
-4. **Check the timer's time zone.** `OnCalendar=*-*-* 08:00:00 America/Denver` is in `security-report.timer`; change it there if needed.
+4. **Check the timer's time zone.** `OnCalendar=*-*-* 06:00:00 America/Denver` is in `security-report.timer`; change it there if needed.
 5. **Test without mailing:**
    ```
    security-report --stdout
@@ -80,5 +90,5 @@ It needs Ubuntu: it reads the release codename from `/etc/os-release` and uses U
 
 ## Related
 
-- docker-scanner also sends its own Docker report email, from root's crontab (`/root/docker-scanner/docker-scanner-report.sh`, 08:00). That is separate from this report, and both are kept on purpose.
+- docker-scanner can also send its own Docker report email with `/root/docker-scanner/docker-scanner-report.sh`. That is separate from this report. On this server it isn't scheduled (checked 2026-11-26).
 - Server notes are in `/etc/AGENTS.md`, and the change history, with backup paths, is in `/etc/AGENTS-history.md`.

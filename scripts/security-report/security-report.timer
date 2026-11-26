@@ -1,8 +1,8 @@
 [Unit]
-Description=Run security-report daily at 8am Mountain time
+Description=Run security-report daily at 6am Mountain time
 
 [Timer]
-OnCalendar=*-*-* 08:00:00 America/Denver
+OnCalendar=*-*-* 06:00:00 America/Denver
 Persistent=true
 
 [Install]

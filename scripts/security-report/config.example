@@ -8,3 +8,15 @@ MAILFROM=root
 #DOCKER_SCANNER_ENV=/root/docker-scanner/.env
 #MAX_LIST_LAG_HOURS=24
 #UBUNTU_ARCHIVE=http://archive.ubuntu.com/ubuntu
+# Logins refused section: left out unless AUTH_SITES and CADDY_LOG_DIR are both set.
+# AUTH_SITES is space-separated; host/path limits one to a path.
+#AUTH_SITES=
+#CADDY_LOG_DIR=
+#LOGIN_FAIL_WARN=10
+#LOGIN_BLOCK_HINT=
+# Host apps: only the apps whose install folder is set are checked.
+#MEDIAWIKI_DIR=
+#ROUNDCUBE_DIR=
+#PHPMYADMIN_DIR=
+#HOSTAPP_STEPS=
+#HOSTAPP_HOLD=

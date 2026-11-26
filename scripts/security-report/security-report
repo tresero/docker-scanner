@@ -1,8 +1,8 @@
 #!/bin/bash
 # Daily security report for this host. It starts with what to do, then covers
 # pending updates, new Ubuntu Security Notices that touch installed packages, a
-# CVE watchlist, kernel and Livepatch state, and Docker images (checked with
-# docker-scanner). Mailed as text plus HTML through the local Postfix relay.
+# CVE watchlist, kernel and Livepatch state, Docker images, host apps (checked with
+# docker-scanner), and failed logins on the Caddy-password sites. Mailed as text plus HTML through the local Postfix relay.
 # Run by security-report.timer.
 #
 # Usage: security-report [--stdout | --html]
@@ -83,7 +83,7 @@ declare -A FG=([ok]="#1a7f37" [warn]="#9a6700" [bad]="#cf222e" [info]="#57606a")
 S_FONT="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1f2328;"
 S_TABLE="border-collapse:collapse;width:100%;margin-bottom:12px;font-size:14px;"
 S_TH="background:#f6f8fa;border:1px solid #d0d7de;padding:6px 10px;text-align:left;font-weight:600;"
-S_TD="border:1px solid #d0d7de;padding:6px 10px;vertical-align:top;word-break:break-word;overflow-wrap:anywhere;"
+S_TD="border:1px solid #d0d7de;padding:6px 10px;vertical-align:top;overflow-wrap:break-word;"
 S_H2="font-size:18px;font-weight:600;margin:24px 0 8px;color:#24292f;"
 S_CODE="background:#eff1f3;padding:2px 6px;border-radius:3px;font-family:Menlo,Consolas,monospace;font-size:13px;"
 
@@ -118,7 +118,7 @@ table_start() {   # TEXT_FORMAT "Heading|Heading|..." [notes-below]; the first c
     H "$h</tr>"
 }
 row() {   # LABEL CELL...
-    local label=$1 k c notes="" td=$S_TD n=$TCOLS
+    local label=$1 k c notes="" td=$S_TD n=$TCOLS span=""
     local -a cells=("${@:2}")
     [ -n "$TNOTES" ] && n=$((TCOLS + 1))
     while [ $((${#cells[@]} + 1)) -lt "$n" ]; do cells+=(""); done
@@ -127,13 +127,17 @@ row() {   # LABEL CELL...
     T "$(printf "$TFMT" "$label" "${cells[@]}" | sed 's/ *$//')"
     if [ -n "$TNOTES" ]; then
         notes=${cells[-1]}; unset 'cells[-1]'
-        [ -n "$notes" ] && td+="border-bottom:0;"
+        [ -n "$notes" ] && td+="border-bottom:0;" span=" rowspan=\"2\""
     fi
     H "<tr style=\"background:${BG[$k]};\">"
-    H "<td style=\"$td\"><span style=\"color:${FG[$k]};font-weight:600;white-space:nowrap;\">$(esc "$label")</span></td>"
-    for c in "${cells[@]}"; do H "<td style=\"$td\">$(esc "$c")</td>"; done
+    # the status cell spans the notes line too, so the notes read as this row's
+    H "<td$span style=\"$S_TD\"><span style=\"color:${FG[$k]};font-weight:600;white-space:nowrap;\">$(esc "$label")</span></td>"
+    for c in "${cells[@]}"; do
+        c=$(esc "$c")
+        H "<td style=\"$td\">${c//'/'/'/<wbr>'}</td>"   # image names and paths may break after a slash
+    done
     H "</tr>"
-    [ -n "$notes" ] && H "<tr style=\"background:${BG[$k]};\"><td colspan=\"$TCOLS\" style=\"${S_TD}border-top:0;padding-top:0;\">$(esc "$notes")</td></tr>"
+    [ -n "$notes" ] && H "<tr style=\"background:${BG[$k]};\"><td colspan=\"$((TCOLS - 1))\" style=\"${S_TD}border-top:0;padding-top:0;\">$(esc "$notes")</td></tr>"
     return 0
 }
 group_row() { T "  $1"; H "<tr><td colspan=\"$TCOLS\" style=\"${S_TD}background:#ffffff;\"><b>$(esc "$1")</b></td></tr>"; }
@@ -567,6 +571,8 @@ section_docker() {
         P_NAME[$k]=$proj P_FILE[$k]=$file
         # ver is what runs now; set says, for every row, what to put in the compose file
         notes="" label="OK" ver=${running:-$tag} set="no change"
+        # a digest pin: the short form, as docker shows it
+        [[ $ver =~ ^(sha256:)?[0-9a-f]{32,}$ ]] && ver=${ver#sha256:} && ver=${ver:0:12}
         [ "$data" = false ] && data=""
         if [ -n "$sec" ]; then
             label="SECURITY" notes=$sec
@@ -629,7 +635,7 @@ section_docker() {
             fi
             N_DOCKER_BUILD=$((N_DOCKER_BUILD + 1))
         elif [ -n "$state" ] && [ "$state" != running ]; then
-            label="STOPPED" notes="container is $state"
+            label="STOPPED"   # the Container column already says how
         elif [[ $note == *waiting* ]]; then
             label="WAITING" notes=$(sed -E 's/waiting for -safe-days ([0-9]+)/not recommended until it is \1 days old/' <<<"$note")
         elif [ -n "$nmaj" ]; then
@@ -734,11 +740,146 @@ section_docker() {
         fi
     done < <(printf '%s\n' "${!P_NAME[@]}" | sort)
 }
+# --- 6. Host apps (installed from upstream releases, not apt) --------------------
+# MediaWiki, Roundcube and phpMyAdmin run on the host's PHP from release tarballs,
+# so apt and unattended-upgrades never update them. Each installed version is
+# compared with the newest upstream release in the same branch. HOSTAPP_HOLD in
+# the config (one "app=version|reason" per line) marks a known-bad release.
+N_HOSTAPP_SEC=0 N_HOSTAPP_UPG=0
+hostapp_row() {   # APP INSTALLED NEWEST SECURITY(yes/no) NOTES
+    local app=$1 cur=$2 new=$3 sec=$4 notes=$5 hold steps=${HOSTAPP_STEPS:+ Steps: $HOSTAPP_STEPS.}
+    if [ -z "$cur" ]; then
+        row "ERROR" "$app" "-" "-" "installed version not found"
+        ERRORS+=("could not read the installed $app version"); return 0
+    fi
+    if [ -z "$new" ]; then
+        row "NOT VERIFIED" "$app" "$cur" "-" "could not fetch the newest release"
+        ERRORS+=("could not check for new $app releases"); return 0
+    fi
+    if ! dpkg --compare-versions "$new" gt "$cur"; then
+        row "UP TO DATE" "$app" "$cur" "$new" "$notes"; return 0
+    fi
+    hold=$(printf '%s\n' "${HOSTAPP_HOLD:-}" | grep -m1 -F "${app,,}=$new|" | cut -d'|' -f2-)
+    if [ -n "$hold" ]; then
+        row "DEFERRED" "$app" "$cur" "$new" "held: $hold"
+        N_HOSTAPP_UPG=$((N_HOSTAPP_UPG + 1)); return 0
+    fi
+    if [ "$sec" = yes ]; then
+        row "UPDATE NEEDED" "$app" "$cur" "$new" "security release; $notes"
+        N_HOSTAPP_SEC=$((N_HOSTAPP_SEC + 1))
+        add_action bad "Update $app $cur to $new (a security release).$steps"
+    else
+        row "UPGRADE" "$app" "$cur" "$new" "$notes"
+        N_HOSTAPP_UPG=$((N_HOSTAPP_UPG + 1))
+        add_action warn "Update $app $cur to $new.$steps"
+    fi
+}
+section_hostapps() {
+    # Only the apps whose folder is set in the config
+    local mw=${MEDIAWIKI_DIR:-} rc=${ROUNDCUBE_DIR:-} pma=${PHPMYADMIN_DIR:-}
+    [ -n "$mw$rc$pma" ] || return 0
+    section "Host apps"
+    table_start '    %-14s %-11s %-10s %-10s %s' "Status|App|Installed|Newest|Notes"
+    local cur br new sec
+    # MediaWiki: newest tarball in its branch on releases.wikimedia.org
+    if [ -n "$mw" ]; then
+    cur=$(grep -oP "MW_VERSION', '\K[0-9.]+" "$mw"/includes/Defines.php 2>/dev/null)
+    new="" br=${cur%.*}
+    if [ -n "$cur" ] && fetch "https://releases.wikimedia.org/mediawiki/$br/" "$TMP/mw.html"; then
+        new=$(grep -oE "mediawiki-${br//./\\.}\.[0-9]+\.tar\.gz\"" "$TMP/mw.html" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1)
+    fi
+    hostapp_row MediaWiki "$cur" "$new" no "branch $br; point releases usually include security fixes (see RELEASE-NOTES-$br)"
+    fi
+    # Roundcube: newest non-prerelease on GitHub in its branch; "security" in the notes marks it
+    if [ -n "$rc" ]; then
+    cur=$(grep -oP "RCMAIL_VERSION', '\K[0-9.]+" "$rc"/program/include/iniset.php 2>/dev/null)
+    new="" sec=no br=${cur%.*}
+    if [ -n "$cur" ] && fetch "https://api.github.com/repos/roundcube/roundcubemail/releases?per_page=30" "$TMP/rc.json"; then
+        new=$(jq -r --arg b "$br" '.[] | select(.prerelease | not) | .tag_name | select(startswith($b + "."))' "$TMP/rc.json" 2>/dev/null | sort -V | tail -1)
+        if [ -n "$new" ] && dpkg --compare-versions "$new" gt "$cur"; then
+            jq -e --arg b "$br" --arg c "$cur" '[.[] | select(.prerelease | not) | select(.tag_name | startswith($b + ".")) | select(.tag_name != $c) | (.body // "") | test("(?i)security")] | any' "$TMP/rc.json" >/dev/null 2>&1 && sec=yes
+        fi
+    fi
+    hostapp_row Roundcube "$cur" "$new" "$sec" "branch $br (github.com/roundcube/roundcubemail/releases)"
+    fi
+    # phpMyAdmin: newest in its branch from phpmyadmin.net's version.json
+    if [ -n "$pma" ]; then
+    cur=$(grep -oP "VERSION = '\K[0-9.]+" "$pma"/libraries/classes/Version.php 2>/dev/null)
+    new="" br=${cur%.*}
+    if [ -n "$cur" ] && fetch "https://www.phpmyadmin.net/home_page/version.json" "$TMP/pma.json"; then
+        new=$(jq -r --arg b "$br" '.releases[].version | select(startswith($b + "."))' "$TMP/pma.json" 2>/dev/null | sort -V | tail -1)
+    fi
+    hostapp_row phpMyAdmin "$cur" "$new" no "branch $br (phpmyadmin.net/security lists the fixes)"
+    fi
+    table_end
+}
+
+# --- Logins refused on password-protected sites ----------------------------------
+# Reads Caddy's JSON access log in CADDY_LOG_DIR for the sites in AUTH_SITES. Counts
+# per request.client_ip. Only wrong passwords count toward a warning: a 401 with no
+# password is the normal prompt, or a scanner trying paths.
+N_LOGIN_WARN=0
+section_logins() {
+    # Only when both AUTH_SITES and CADDY_LOG_DIR are set in the config
+    local sites=${AUTH_SITES:-} dir=${CADDY_LOG_DIR:-} warn_at=${LOGIN_FAIL_WARN:-10}
+    [ -n "$sites" ] && [ -n "$dir" ] || return 0
+    section "Logins refused (password-protected sites, last 24 hours)"
+    local since files ip hosts users label note n=0
+    since=$(( $(date +%s) - 86400 ))
+    mapfile -t files < <(find "$dir" -maxdepth 1 -name 'access*.log*' -mtime -2 2>/dev/null | sort)
+    if [ ${#files[@]} -eq 0 ]; then
+        para "ERROR: no Caddy access log in $dir."
+        ERRORS+=("no Caddy access log in $dir"); return 0
+    fi
+    # per IP: wrong passwords (401 with an Authorization header, its value is redacted
+    # by Caddy), probes (401 without one: the request never sent a password), the
+    # sites hit, and any user that IP logged in as
+    zcat -f "${files[@]}" 2>/dev/null | jq -r --argjson since "$since" --arg sites "$sites" '
+        select(.ts >= $since) | .request as $r
+        | select(any($sites | split(" ")[];
+              (split("/") as $p | $r.host == $p[0] and (($p | length) == 1 or ($r.uri | startswith("/" + $p[1]))))))
+        | [$r.client_ip, (.status | tostring), $r.host, (.user_id // ""),
+           (if $r.headers.Authorization then "1" else "0" end)] | @tsv' >"$TMP/auth.tsv" 2>>"$TMP/errors"
+    awk -F'\t' '
+        $2 == "401" { if ($5 == "1") w[$1]++; else p[$1]++; h[$1 FS $3] = 1; seen[$1] = 1 }
+        $2 != "401" && $4 != "" { u[$1 FS $4] = 1 }
+        END {
+            for (k in h) { split(k, a, FS); hs[a[1]] = hs[a[1]] (hs[a[1]] ? ", " : "") a[2] }
+            for (k in u) { split(k, a, FS); us[a[1]] = us[a[1]] (us[a[1]] ? ", " : "") a[2] }
+            for (i in seen) printf "%d\t%d\t%s\t%s\t%s\n", w[i], p[i], i, hs[i], us[i]
+        }' "$TMP/auth.tsv" | sort -t$'\t' -k1,1nr -k2,2nr >"$TMP/auth-ips.tsv"
+    local wrong=0 probes=0 nip
+    read -r wrong probes < <(awk -F'\t' '{w += $1; p += $2} END {print w + 0, p + 0}' "$TMP/auth-ips.tsv")
+    nip=$(wc -l <"$TMP/auth-ips.tsv")
+    table_start '    %-13s %-40s %-6s %-6s %-34s %s' "Status|IP|Wrong password|No password|Sites|Notes"
+    if [ "$nip" -eq 0 ]; then
+        row "OK" "-" "0" "0" "-" "nothing refused"; table_end; return 0
+    fi
+    local pw pr
+    while IFS=$'\t' read -r pw pr ip hosts users; do
+        n=$((n + 1)); [ "$n" -gt 10 ] && break
+        note=""; [ -n "$users" ] && note="also logged in as $users"
+        if [[ $ip =~ ^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|::1$|f[cd]) ]]; then
+            label="OK"; note="${note:+$note; }private address"
+        elif [ "$pw" -ge "$warn_at" ] && [ -z "$users" ]; then
+            label="WORTH A LOOK"; N_LOGIN_WARN=$((N_LOGIN_WARN + 1))
+            add_action warn "$pw wrong passwords from $ip on $hosts in 24 hours.${LOGIN_BLOCK_HINT:+ $LOGIN_BLOCK_HINT}" "zcat -f $dir/access*.log* | jq -c 'select(.request.client_ip==\"$ip\") | [(.ts|todate), .request.host, .request.uri, .status]' | tail -20"
+        else
+            label="OK"
+        fi
+        row "$label" "$ip" "$pw" "$pr" "$hosts" "$note"
+    done <"$TMP/auth-ips.tsv"
+    table_end
+    para "$wrong wrong password(s) and $probes request(s) without a password, from $nip IP(s); the top 10 are listed. No password is normal: each visit gets the prompt once, and scanners get it for every path they try. WORTH A LOOK means $warn_at or more wrong passwords from one IP that never logged in."
+}
+
 section_updates
 section_usns
 section_watchlist
 section_kernel
 section_docker
+section_hostapps
+section_logins
 
 # --- Summary, what to do, and delivery ------------------------------------------
 bad=() warn=()
@@ -748,6 +889,7 @@ bad=() warn=()
 [ "$N_WATCH_UNPATCHED" -gt 0 ] && bad+=("$N_WATCH_UNPATCHED watchlist item(s) unpatched")
 [ "$REBOOT" = yes ] && bad+=("reboot needed")
 [ "$N_DOCKER_BAD" -gt 0 ] && bad+=("$N_DOCKER_BAD Docker problem(s)")
+[ "$N_HOSTAPP_SEC" -gt 0 ] && bad+=("$N_HOSTAPP_SEC host app security update(s)")
 [ ${#ERRORS[@]} -gt 0 ] && bad+=("${#ERRORS[@]} error(s)")
 [ "$N_WATCH_AWAITING" -gt 0 ] && warn+=("$N_WATCH_AWAITING watchlist fix(es) awaiting Ubuntu's confirmation")
 [ "$N_WATCH_CHANGED" -gt 0 ] && warn+=("$N_WATCH_CHANGED watchlist change(s)")
@@ -755,6 +897,8 @@ bad=() warn=()
 [ "$N_DOCKER_UPG" -gt 0 ] && warn+=("$N_DOCKER_UPG Docker upgrade(s)")
 [ "$N_DOCKER_BUILD" -gt 0 ] && warn+=("$N_DOCKER_BUILD Docker newer build(s)")
 [ "$N_DOCKER_OTHER" -gt 0 ] && warn+=("$N_DOCKER_OTHER other Docker item(s) to check")
+[ "$N_HOSTAPP_UPG" -gt 0 ] && warn+=("$N_HOSTAPP_UPG host app update(s)")
+[ "$N_LOGIN_WARN" -gt 0 ] && warn+=("$N_LOGIN_WARN IP(s) with many wrong passwords")
 summary=("${bad[@]}" "${warn[@]}")
 if [ ${#bad[@]} -gt 0 ]; then STATUS="ATTENTION"
 elif [ ${#warn[@]} -gt 0 ]; then STATUS="WORTH A LOOK"
