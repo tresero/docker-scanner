@@ -60,9 +60,10 @@ For each project found by the scanner:
 
 Different registries require different approaches:
 
-- **Docker Hub** returns tags ordered by `last_updated` (newest first), with timestamps. Straightforward.
-- **GHCR** returns tags roughly in push order, oldest first, capped at 1000 per page. The newest versions are near the end, so the scanner reads every page, up to 100. If it can't read the whole list, the image shows as not verified, because a partial list makes old tags look like the newest ones.
-- **lscr.io** images are routed to Docker Hub (where they're mirrored) to get newest-first ordering.
+- **Docker Hub** returns tags ordered by `last_updated` (newest first), with timestamps. `fetchHubTags` reads the first page of `name=.`, plus up to 3 pages of the pin's own filter when that isn't the full list. An older line on a very busy image can still be missing.
+- **GHCR** returns tags roughly in push order, oldest first, capped at 1000 per page. The newest versions are near the end, so `fetchAllTags` reads every page, up to 100. If it can't read the whole list, a failed page is an error and the image shows as not verified (❓), because a partial list makes old tags look like the newest ones. Each date costs 3 requests (manifest list → platform manifest → config blob), so `fillReleaseDates` dates at most 10 tags that fit the pin.
+- **lscr.io** is claimed by `GHCRRegistry`, but its images are fetched from the Docker Hub mirror to get newest-first ordering.
+- **Any other registry** goes to `GenericRegistry`, which also uses `fetchAllTags`. It returns no dates, so its results go through `positionFallback`. The exception is a registry that answers 401 with a Docker Hub login challenge, such as `docker.n8n.io`: it's a front for Docker Hub, so it uses `fetchHubTags`.
 
 ## Contributing
 
@@ -80,7 +81,9 @@ type Registry interface {
 }
 ```
 
-Add the new registry to `DefaultRegistries()` in `registry.go`.
+Add the new registry to `DefaultRegistries()` in `registry.go`, before `GenericRegistry`. `Lookup` uses the first handler whose `Supports` matches, and `GenericRegistry` matches everything, so it must stay last.
+
+`TagBuilder` is optional. A handler that implements it tells `recommender.checkNewerBuild` what a tag points to, for the 🔄 newer-build check.
 
 ### Adding a new security check
 
