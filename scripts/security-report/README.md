@@ -11,6 +11,8 @@ A daily security email for one Ubuntu server. It starts with a **WHAT TO DO** li
 - **Host apps:** MediaWiki, Roundcube and phpMyAdmin installed from upstream release tarballs (apt never updates them), compared with the newest release in their branch. Only the apps whose folder is set (`MEDIAWIKI_DIR`, `ROUNDCUBE_DIR`, `PHPMYADMIN_DIR`) are checked; with none set, the section is left out.
 - **Logins refused:** 401 responses in the last 24 hours on the sites in `AUTH_SITES`, read from Caddy's JSON access log in `CADDY_LOG_DIR`, per `client_ip`. Split into wrong passwords (a password was sent) and no password (the normal prompt, or a scanner trying paths). An IP with `LOGIN_FAIL_WARN` or more wrong passwords that never logged in shows WORTH A LOOK, and WHAT TO DO adds `LOGIN_BLOCK_HINT` if set. Left out unless `AUTH_SITES` and `CADDY_LOG_DIR` are both set.
 
+When the script hit errors (a failed fetch, a failed docker-scanner run), the Errors section ends with one line on running it again: `systemctl start security-report.service`.
+
 The subject line starts with ATTENTION, WORTH A LOOK or ALL CLEAR. The email has a plain-text part and an HTML part.
 
 It isn't in cron. `security-report.timer` runs it every day at 06:00 America/Denver. With `Persistent=true`, a run missed while the server was off happens at the next boot.
