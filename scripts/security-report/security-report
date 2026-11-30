@@ -51,7 +51,7 @@ ACTIONS=()   # "kind<US>text<US>command", listed under WHAT TO DO
 # Warn when this host's Ubuntu package lists are this far behind Ubuntu's own
 MAX_LIST_LAG_HOURS=${MAX_LIST_LAG_HOURS:-24}
 UBUNTU_ARCHIVE=${UBUNTU_ARCHIVE:-http://archive.ubuntu.com/ubuntu}
-APT_TEXT="Install the pending updates. Take a Hetzner snapshot first, or at least check that last night's restic backup ran."
+APT_TEXT="Install the pending updates. First check that last night's restic backup emailed [OK]."
 APT_CMD="apt update && apt full-upgrade"
 # Shown under Errors: one line to get a fresh report once a failed fetch can work again
 RERUN_TEXT="To run it again once the server that failed is back up (mails a new report)"
@@ -428,7 +428,7 @@ fix_advice() {   # source package, fixed version, CVE; sets advice, and adds an 
 
 section_watchlist() {
     section "CVE watchlist ($RELEASE)"
-    if [ ! -s "$WATCHLIST" ]; then para "(empty: add CVE IDs to $WATCHLIST)"; return; fi
+    if ! grep -qvE '^\s*(#|$)' "$WATCHLIST" 2>/dev/null; then para "(empty: add CVE IDs to $WATCHLIST)"; return; fi
     local prev="$STATE/watchlist" cve note pkg st desc key old mark have lp label detail advice any
     touch "$prev" "$NEWSTATE/watchlist"
     lp=$(canonical-livepatch status --verbose 2>/dev/null)
