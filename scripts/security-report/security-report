@@ -744,9 +744,10 @@ section_docker() {
     done < <(printf '%s\n' "${!P_NAME[@]}" | sort)
 }
 # --- 6. Host apps (installed from upstream releases, not apt) --------------------
-# MediaWiki, Roundcube and phpMyAdmin run on the host's PHP from release tarballs,
-# so apt and unattended-upgrades never update them. Each installed version is
-# compared with the newest upstream release in the same branch. HOSTAPP_HOLD in
+# MediaWiki, Roundcube, phpMyAdmin and CiviCRM run on the host's PHP from release
+# tarballs, so apt and unattended-upgrades never update them. Each installed version is
+# compared with the newest upstream release in the same branch (CiviCRM: the newest
+# stable release, since each branch is supported only until the next). HOSTAPP_HOLD in
 # the config (one "app=version|reason" per line) marks a known-bad release.
 N_HOSTAPP_SEC=0 N_HOSTAPP_UPG=0
 hostapp_row() {   # APP INSTALLED NEWEST SECURITY(yes/no) NOTES
@@ -779,8 +780,8 @@ hostapp_row() {   # APP INSTALLED NEWEST SECURITY(yes/no) NOTES
 }
 section_hostapps() {
     # Only the apps whose folder is set in the config
-    local mw=${MEDIAWIKI_DIR:-} rc=${ROUNDCUBE_DIR:-} pma=${PHPMYADMIN_DIR:-}
-    [ -n "$mw$rc$pma" ] || return 0
+    local mw=${MEDIAWIKI_DIR:-} rc=${ROUNDCUBE_DIR:-} pma=${PHPMYADMIN_DIR:-} civi=${CIVICRM_DIR:-}
+    [ -n "$mw$rc$pma$civi" ] || return 0
     section "Host apps"
     table_start '    %-14s %-11s %-10s %-10s %s' "Status|App|Installed|Newest|Notes"
     local cur br new sec
@@ -813,6 +814,22 @@ section_hostapps() {
         new=$(jq -r --arg b "$br" '.releases[].version | select(startswith($b + "."))' "$TMP/pma.json" 2>/dev/null | sort -V | tail -1)
     fi
     hostapp_row phpMyAdmin "$cur" "$new" no "branch $br (phpmyadmin.net/security lists the fixes)"
+    fi
+    # CiviCRM: newest stable release from latest.civicrm.org; any newer release marked
+    # security makes it a security update. CIVICRM_DIR holds xml/version.xml (WordPress,
+    # Drupal) or core/xml/version.xml (Standalone).
+    if [ -n "$civi" ]; then
+    cur=$(grep -ohP '<version_no>\K[0-9.]+' "$civi"/xml/version.xml "$civi"/core/xml/version.xml 2>/dev/null | head -1)
+    new="" sec=no br=${cur%.*}
+    local st="" v s
+    if [ -n "$cur" ] && fetch "https://latest.civicrm.org/versions.json" "$TMP/civi.json"; then
+        new=$(jq -r '.[] | select(.status == "stable") | .releases[].version' "$TMP/civi.json" 2>/dev/null | sort -V | tail -1)
+        st=$(jq -r --arg b "$br" '.[$b].status // "unknown"' "$TMP/civi.json" 2>/dev/null)
+        while read -r v s; do
+            dpkg --compare-versions "$v" gt "$cur" && [ "$s" = true ] && sec=yes
+        done < <(jq -r '.[].releases[] | "\(.version) \(.security // "")"' "$TMP/civi.json" 2>/dev/null)
+    fi
+    hostapp_row CiviCRM "$cur" "$new" "$sec" "branch $br is ${st:-unknown} (latest.civicrm.org; civicrm.org/blog lists security releases)"
     fi
     table_end
 }

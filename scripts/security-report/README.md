@@ -8,7 +8,7 @@ A daily security email for one Ubuntu server. It starts with a **WHAT TO DO** li
 - **Kernel:** the running kernel compared with the newest installed one (is a reboot needed?), and Livepatch status.
 - **Docker images:** a table from docker-scanner with Status, App, Container (running, exited with its code, not created), Image, Running (the version) and Set tag to, sorted by compose folder. In the HTML email, each row's notes sit on a full-width line under it so the table fits the page. Images with nothing to report are listed under the table, and it says when they are all running. Each security issue is listed once: on its service, or on a row of its own for an issue about the whole compose file, such as a missing `.env`.
 
-- **Host apps:** MediaWiki, Roundcube and phpMyAdmin installed from upstream release tarballs (apt never updates them), compared with the newest release in their branch. Only the apps whose folder is set (`MEDIAWIKI_DIR`, `ROUNDCUBE_DIR`, `PHPMYADMIN_DIR`) are checked; with none set, the section is left out.
+- **Host apps:** MediaWiki, Roundcube, phpMyAdmin and CiviCRM installed from upstream release tarballs (apt never updates them), compared with the newest release in their branch (CiviCRM: the newest stable release from latest.civicrm.org, red when a newer release is marked security). Only the apps whose folder is set (`MEDIAWIKI_DIR`, `ROUNDCUBE_DIR`, `PHPMYADMIN_DIR`, `CIVICRM_DIR`) are checked; with none set, the section is left out.
 - **Logins refused:** 401 responses in the last 24 hours on the sites in `AUTH_SITES`, read from Caddy's JSON access log in `CADDY_LOG_DIR`, per `client_ip`. Split into wrong passwords (a password was sent) and no password (the normal prompt, or a scanner trying paths). An IP with `LOGIN_FAIL_WARN` or more wrong passwords that never logged in shows WORTH A LOOK, and WHAT TO DO adds `LOGIN_BLOCK_HINT` if set. Left out unless `AUTH_SITES` and `CADDY_LOG_DIR` are both set.
 
 When the script hit errors (a failed fetch, a failed docker-scanner run), the Errors section ends with one line on running it again: `systemctl start security-report.service`.
@@ -54,7 +54,7 @@ Run it as root. Every mode runs `apt-get update` first.
 | `CADDY_LOG_DIR` | empty | Folder with Caddy's JSON `access.log` (rotated files are read too) |
 | `LOGIN_FAIL_WARN` | `10` | Wrong passwords from one IP in 24 hours before it shows WORTH A LOOK |
 | `LOGIN_BLOCK_HINT` | empty | Text added to the WHAT TO DO line for such an IP, such as where to block it |
-| `MEDIAWIKI_DIR`, `ROUNDCUBE_DIR`, `PHPMYADMIN_DIR` | empty | Install folders of the host apps to check |
+| `MEDIAWIKI_DIR`, `ROUNDCUBE_DIR`, `PHPMYADMIN_DIR`, `CIVICRM_DIR` | empty | Install folders of the host apps to check (`CIVICRM_DIR`: the folder holding `xml/version.xml`, or `core/xml/version.xml` for Standalone) |
 | `HOSTAPP_STEPS` | empty | Where WHAT TO DO points for host app update steps |
 | `HOSTAPP_HOLD` | empty | Host app releases not to recommend, one `app=version\|reason` per line |
 
