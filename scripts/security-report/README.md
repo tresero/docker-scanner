@@ -43,7 +43,7 @@ Run it as root. Every mode runs `apt-get update` first.
 
 Checks that only some servers need live in add-ons, not in the script. An add-on is a bash file named `*.sh` in the add-ons folder (`ADDONS_DIR`, default `/etc/security-report/addons.d`). They are loaded in name order, so a number prefix (`10-mediawiki.sh`) sets the order of the rows. Without add-ons, the report has only the general sections.
 
-Ready-made add-ons are in `addons/` in the repository. Each is off until you copy it into the add-ons folder, and reads its install folder from `config`:
+Ready-made add-ons are in `addons/` in the repository. Each is off until you copy it into the add-ons folder, and reads its settings from `config`:
 
 | Add-on | Setting | Checks |
 |---|---|---|
@@ -52,6 +52,7 @@ Ready-made add-ons are in `addons/` in the repository. Each is off until you cop
 | `phpmyadmin.sh` | `PHPMYADMIN_DIR` | newest in the branch from phpmyadmin.net's version.json |
 | `civicrm.sh` | `CIVICRM_DIR` | newest stable release on latest.civicrm.org; red when a newer release is flagged security or its message mentions security. `CIVICRM_DIR` is the folder holding `xml/version.xml`, or `core/xml/version.xml` for Standalone. |
 | `postgrest.sh` | `POSTGREST_BIN` | the binary's `--version` against the newest GitHub release in its major version (older majors still get releases; a newer major is noted); red when the notes of a newer release in the branch mention security or a CVE |
+| `docker-cves.sh` | `DOCKER_CVE_SEVERITY` (default `CRITICAL`), `DOCKER_CVE_SKIP_PKGS` (default `linux-libc-dev`), `DOCKER_CVE_ACCEPT` (`image\|CVE\|reason` per line, image may be a pattern such as `mariadb:*`), `TRIVY_CACHE_DIR` | its own section: CVEs with a fix in the images of running containers, scanned with [Trivy](https://trivy.dev) (must be installed; about 3 seconds per image). Red per image, with a WHAT TO DO line; accepted CVEs show yellow and stay out of the subject line. |
 
 To turn one on:
 ```

@@ -22,6 +22,12 @@ MAILFROM=root
 #PHPMYADMIN_DIR=
 #CIVICRM_DIR=
 #POSTGREST_BIN=
+# docker-cves.sh: fixable CVEs in running images (needs trivy). DOCKER_CVE_ACCEPT: one image|CVE|reason
+# per line, image may be a pattern such as mariadb:*.
+#DOCKER_CVE_SEVERITY=CRITICAL
+#DOCKER_CVE_SKIP_PKGS=linux-libc-dev
+#DOCKER_CVE_ACCEPT=
+#TRIVY_CACHE_DIR=
 # Host apps table: where WHAT TO DO points for update steps, and releases not to
 # recommend (one app=version|reason per line).
 #HOSTAPP_STEPS=
