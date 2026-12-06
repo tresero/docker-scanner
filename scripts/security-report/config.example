@@ -14,10 +14,14 @@ MAILFROM=root
 #CADDY_LOG_DIR=
 #LOGIN_FAIL_WARN=10
 #LOGIN_BLOCK_HINT=
-# Host apps: only the apps whose install folder is set are checked.
+# Add-ons: bash files in ADDONS_DIR (see README.md, Add-ons). Set it empty to load none.
+#ADDONS_DIR=/etc/security-report/addons.d
+# Settings of the ready-made add-ons in addons/, needed only for those you install:
 #MEDIAWIKI_DIR=
 #ROUNDCUBE_DIR=
 #PHPMYADMIN_DIR=
 #CIVICRM_DIR=
+# Host apps table: where WHAT TO DO points for update steps, and releases not to
+# recommend (one app=version|reason per line).
 #HOSTAPP_STEPS=
 #HOSTAPP_HOLD=

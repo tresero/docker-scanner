@@ -7,8 +7,7 @@ A daily security email for one Ubuntu server. It starts with a **WHAT TO DO** li
 - **CVE watchlist:** each CVE in `cve-watchlist`, checked against Ubuntu's CVE feed and the installed version. FIX INSTALLED means Ubuntu names a fixed version (status `pending`, no USN yet) and that version is installed.
 - **Kernel:** the running kernel compared with the newest installed one (is a reboot needed?), and Livepatch status.
 - **Docker images:** a table from docker-scanner with Status, App, Container (running, exited with its code, not created), Image, Running (the version) and Set tag to, sorted by compose folder. In the HTML email, each row's notes sit on a full-width line under it so the table fits the page. Images with nothing to report are listed under the table, and it says when they are all running. Each security issue is listed once: on its service, or on a row of its own for an issue about the whole compose file, such as a missing `.env`.
-
-- **Host apps:** MediaWiki, Roundcube, phpMyAdmin and CiviCRM installed from upstream release tarballs (apt never updates them), compared with the newest release in their branch (CiviCRM: the newest stable release from latest.civicrm.org, red when a newer release is marked security). Only the apps whose folder is set (`MEDIAWIKI_DIR`, `ROUNDCUBE_DIR`, `PHPMYADMIN_DIR`, `CIVICRM_DIR`) are checked; with none set, the section is left out.
+- **Host apps:** apps installed from upstream releases, which apt never updates, compared with the newest release. Each app is checked by an add-on (see **Add-ons**); without any, the section is left out.
 - **Logins refused:** 401 responses in the last 24 hours on the sites in `AUTH_SITES`, read from Caddy's JSON access log in `CADDY_LOG_DIR`, per `client_ip`. Split into wrong passwords (a password was sent) and no password (the normal prompt, or a scanner trying paths). An IP with `LOGIN_FAIL_WARN` or more wrong passwords that never logged in shows WORTH A LOOK, and WHAT TO DO adds `LOGIN_BLOCK_HINT` if set. Left out unless `AUTH_SITES` and `CADDY_LOG_DIR` are both set.
 
 When the script hit errors (a failed fetch, a failed docker-scanner run), the Errors section ends with one line on running it again: `systemctl start security-report.service`.
@@ -24,6 +23,7 @@ It isn't in cron. `security-report.timer` runs it every day at 06:00 America/Den
 | `/usr/local/sbin/security-report` | The script (bash) |
 | `/etc/security-report/config` | Settings (shell variables, see below) |
 | `/etc/security-report/cve-watchlist` | One CVE ID per line. Text after the ID is a note shown in the report. |
+| `/etc/security-report/addons.d/` | Add-ons: this server's own checks (see **Add-ons**) |
 | `/etc/systemd/system/security-report.service` | Oneshot unit that runs the script |
 | `/etc/systemd/system/security-report.timer` | The daily schedule |
 | `/var/lib/security-report/` | State: USNs already seen, still-open USNs, the last update list and the watchlist status. Changes are reported against this state. |
@@ -38,6 +38,38 @@ systemctl start security-report.service   # a real run, the same as the timer's
 ```
 
 Run it as root. Every mode runs `apt-get update` first.
+
+## Add-ons
+
+Checks that only some servers need live in add-ons, not in the script. An add-on is a bash file named `*.sh` in the add-ons folder (`ADDONS_DIR`, default `/etc/security-report/addons.d`). They are loaded in name order, so a number prefix (`10-mediawiki.sh`) sets the order of the rows. Without add-ons, the report has only the general sections.
+
+Ready-made add-ons are in `addons/` in the repository. Each is off until you copy it into the add-ons folder, and reads its install folder from `config`:
+
+| Add-on | Setting | Checks |
+|---|---|---|
+| `mediawiki.sh` | `MEDIAWIKI_DIR` | newest tarball in the installed branch on releases.wikimedia.org |
+| `roundcube.sh` | `ROUNDCUBE_DIR` | newest GitHub release in the branch; red when a newer release's notes mention security |
+| `phpmyadmin.sh` | `PHPMYADMIN_DIR` | newest in the branch from phpmyadmin.net's version.json |
+| `civicrm.sh` | `CIVICRM_DIR` | newest stable release on latest.civicrm.org; red when a newer release is flagged security or its message mentions security. `CIVICRM_DIR` is the folder holding `xml/version.xml`, or `core/xml/version.xml` for Standalone. |
+
+To turn one on:
+```
+install -o root -g root -m 755 -d /etc/security-report/addons.d
+install -o root -g root -m 644 addons/civicrm.sh /etc/security-report/addons.d/40-civicrm.sh
+echo 'CIVICRM_DIR=/var/www/civicrm' >> /etc/security-report/config
+security-report --stdout
+```
+
+Add-ons run as root. The folder and each file must be owned by root and not writable by group or others (a symlink's target is checked); anything else is skipped and listed under Errors. Copy add-ons rather than linking to a checkout that other users can write to.
+
+**Writing one.** `addons/example.sh.example` shows both kinds. An add-on can call:
+
+- `register_hostapp FUNC`: FUNC checks one app and ends with `hostapp_row APP INSTALLED NEWEST SECURITY(yes/no) NOTES`. All such checks share the Host apps table, which also handles `HOSTAPP_HOLD`, `HOSTAPP_STEPS` and the WHAT TO DO lines.
+- `register_section FUNC`: FUNC prints a section of its own with `section`, `table_start`, `row`, `table_end` and `para`. A row's color follows its status label (OK green, WORTH A LOOK yellow, ERROR red; `kind_of` in the script lists them all).
+- `report_bad TEXT`, `report_warn TEXT`: add TEXT to the summary and the subject line.
+- `fetch URL FILE`, `add_action KIND TEXT [COMMAND]`, `ERRORS+=("text")`, and `$TMP` for scratch files.
+
+A check that fails (returns non-zero) is listed under Errors and the report goes on. An add-on must not call `exit`, and with `set -u` in effect it must not read unset variables (use `${VAR:-}`). Put its settings in `config`, with empty defaults in the add-on. Test with `security-report --stdout`.
 
 ## Settings (`config`)
 
@@ -54,7 +86,7 @@ Run it as root. Every mode runs `apt-get update` first.
 | `CADDY_LOG_DIR` | empty | Folder with Caddy's JSON `access.log` (rotated files are read too) |
 | `LOGIN_FAIL_WARN` | `10` | Wrong passwords from one IP in 24 hours before it shows WORTH A LOOK |
 | `LOGIN_BLOCK_HINT` | empty | Text added to the WHAT TO DO line for such an IP, such as where to block it |
-| `MEDIAWIKI_DIR`, `ROUNDCUBE_DIR`, `PHPMYADMIN_DIR`, `CIVICRM_DIR` | empty | Install folders of the host apps to check (`CIVICRM_DIR`: the folder holding `xml/version.xml`, or `core/xml/version.xml` for Standalone) |
+| `ADDONS_DIR` | `/etc/security-report/addons.d` | Add-ons folder; set it to empty (`ADDONS_DIR=`) to load none. Each add-on's own settings are listed under **Add-ons**. |
 | `HOSTAPP_STEPS` | empty | Where WHAT TO DO points for host app update steps |
 | `HOSTAPP_HOLD` | empty | Host app releases not to recommend, one `app=version\|reason` per line |
 

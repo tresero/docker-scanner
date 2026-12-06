@@ -1,0 +1,28 @@
+# security-report add-on example. Copy it into the add-ons folder (default
+# /etc/security-report/addons.d) as NN-name.sh, owned by root, mode 644, and edit it.
+# Add-ons are bash, loaded in name order, and run as root. Test with: security-report --stdout
+
+# A host app check: find the installed and newest versions, then call hostapp_row.
+hostapp_example() {
+    local cur new=""
+    cur=$(cat /opt/example/VERSION 2>/dev/null)
+    fetch "https://example.org/latest.txt" "$TMP/example.txt" && new=$(head -1 "$TMP/example.txt")
+    hostapp_row Example "$cur" "$new" no "example.org/releases"
+}
+register_hostapp hostapp_example
+
+# A section of its own, with an item for the summary when something needs a look.
+# Row colors follow the status label: OK and UP TO DATE are green, WORTH A LOOK and
+# UPGRADE yellow, ERROR and UPDATE NEEDED red (kind_of in the script lists them all).
+section_example() {
+    section "Example"
+    table_start '    %-14s %s' "Status|Detail"
+    if [ -s /opt/example/ALERT ]; then
+        row "WORTH A LOOK" "example check found something"
+        report_warn "example check needs a look"
+    else
+        row "OK" "nothing to report"
+    fi
+    table_end
+}
+register_section section_example
