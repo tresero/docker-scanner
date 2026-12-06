@@ -48,9 +48,10 @@ Ready-made add-ons are in `addons/` in the repository. Each is off until you cop
 | Add-on | Setting | Checks |
 |---|---|---|
 | `mediawiki.sh` | `MEDIAWIKI_DIR` | newest tarball in the installed branch on releases.wikimedia.org |
-| `roundcube.sh` | `ROUNDCUBE_DIR` | newest GitHub release in the branch; red when a newer release's notes mention security |
+| `roundcube.sh` | `ROUNDCUBE_DIR` | newest GitHub release in the branch; red when the notes of a release newer than the installed one mention security |
 | `phpmyadmin.sh` | `PHPMYADMIN_DIR` | newest in the branch from phpmyadmin.net's version.json |
 | `civicrm.sh` | `CIVICRM_DIR` | newest stable release on latest.civicrm.org; red when a newer release is flagged security or its message mentions security. `CIVICRM_DIR` is the folder holding `xml/version.xml`, or `core/xml/version.xml` for Standalone. |
+| `postgrest.sh` | `POSTGREST_BIN` | the binary's `--version` against the newest GitHub release in its major version (older majors still get releases; a newer major is noted); red when the notes of a newer release in the branch mention security or a CVE |
 
 To turn one on:
 ```

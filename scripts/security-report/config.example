@@ -21,6 +21,7 @@ MAILFROM=root
 #ROUNDCUBE_DIR=
 #PHPMYADMIN_DIR=
 #CIVICRM_DIR=
+#POSTGREST_BIN=
 # Host apps table: where WHAT TO DO points for update steps, and releases not to
 # recommend (one app=version|reason per line).
 #HOSTAPP_STEPS=
