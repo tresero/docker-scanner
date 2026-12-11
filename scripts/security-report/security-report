@@ -40,6 +40,32 @@ mkdir -p "$NEWSTATE"
 
 fetch() { curl -fsS -m 30 --retry 2 -o "$2" "$1" 2>>"$TMP/errors"; }
 
+# Attack vector of CVEs, from the CVSS data in Ubuntu's CVE pages: remote (network or adjacent),
+# local (local or physical: only someone already on the machine), or unknown (no CVSS data yet,
+# so treated like remote). Known answers are kept in the state folder between runs.
+[ -r "$STATE/cve-av" ] && cp "$STATE/cve-av" "$NEWSTATE/cve-av"
+touch "$NEWSTATE/cve-av"
+cve_av_json() {   # Ubuntu CVE JSON file
+    case $(jq -r '.impact.baseMetricV3.cvssV3.attackVector // .impact.baseMetricV2.cvssV2.accessVector // ""' "$1" 2>/dev/null) in
+        NETWORK|ADJACENT_NETWORK) echo remote ;;
+        LOCAL|PHYSICAL) echo local ;;
+        *) echo unknown ;;
+    esac
+}
+cve_av() {   # CVE ID; fetches its page unless the answer is already known
+    local av
+    av=$(awk -F'\t' -v c="$1" '$1 == c { print $2; exit }' "$NEWSTATE/cve-av")
+    if [ -z "$av" ]; then
+        fetch "$API/cves/$1.json" "$TMP/cve-av.json" || { echo unknown; return; }
+        av=$(cve_av_json "$TMP/cve-av.json")
+        [ "$av" = unknown ] || printf '%s\t%s\n' "$1" "$av" >>"$NEWSTATE/cve-av"
+    fi
+    echo "$av"
+}
+av_text() {   # remote|local|unknown -> words for a heading
+    case $1 in remote) echo "remote" ;; local) echo "local only" ;; none) echo "no CVEs listed" ;; *) echo "remote or local: not known yet" ;; esac
+}
+
 US=$'\x1f'   # field separator for records; unlike a tab, empty fields survive read
 
 # Summary counters, used in the subject line and the top of the report
@@ -101,8 +127,8 @@ esc() {
 kind_of() {   # status label -> ok, warn, bad or info (row color)
     case $1 in
         PATCHED|"NOT AFFECTED"|"UP TO DATE"|"NOT NEEDED"|CURRENT|OK|"ALL CLEAR") echo ok ;;
-        "FIX INSTALLED"|"NEEDS REVIEW"|DEFERRED|IGNORED|AVAILABLE|"NOT RUNNING"|"NOT VERIFIED"|UPGRADE|"NEWER BUILD"|"FLOATING TAG"|"TAG MISMATCH"|"WORTH A LOOK") echo warn ;;
-        VULNERABLE|"UPDATE NEEDED"|"REBOOT NEEDED"|"OUT OF DATE"|SECURITY|"CONTAINER PROBLEM"|ATTENTION|ERROR) echo bad ;;
+        "FIX INSTALLED"|"NEEDS REVIEW"|DEFERRED|"WAITING FOR FIX"|IGNORED|AVAILABLE|"NOT RUNNING"|"NOT VERIFIED"|UPGRADE|"NEWER BUILD"|"FLOATING TAG"|"TAG MISMATCH"|"WORTH A LOOK") echo warn ;;
+        VULNERABLE|"UPDATE NEEDED"|"UPGRADE NOW"|"REBOOT NEEDED"|"OUT OF DATE"|SECURITY|"CONTAINER PROBLEM"|ATTENTION|ERROR) echo bad ;;
         *) echo info ;;
     esac
 }
@@ -267,6 +293,24 @@ usn_advice() {   # binary package, fixed version
     fi
 }
 
+notice_av() {   # USN ID [JSON file, default the fetched notices]: remote if any of its CVEs is remote,
+                # local if all are local, none if it lists no CVEs (a regression fix), else unknown
+    local c av unknown="" total=0 n=0
+    while read -r c; do
+        [ -n "$c" ] || continue
+        total=$((total + 1))
+        # A notice can list hundreds of CVEs (kernel notices): look up at most 60 new ones
+        grep -q "^$c"$'\t' "$NEWSTATE/cve-av" || n=$((n + 1))
+        [ $n -gt 60 ] && { echo unknown; return; }
+        av=$(cve_av "$c")
+        [ "$av" = remote ] && { echo remote; return; }
+        [ "$av" = unknown ] && unknown=1
+    done < <(jq -r --arg id "$1" '(.notices // [.])[] | select(.id == $id) | .cves_ids[]?' "${2:-$TMP/usn.json}" 2>/dev/null)
+    if [ $total -eq 0 ]; then echo none   # a regression fix
+    elif [ -n "$unknown" ]; then echo unknown
+    else echo local; fi
+}
+
 section_usns() {
     local seen="$STATE/seen-usns" open="$STATE/open-usns" cutoff="" lookback="" stop
     if [ ! -s "$seen" ]; then
@@ -280,16 +324,24 @@ section_usns() {
 
     # Notices from earlier reports stay listed until the package catches up
     local -a earlier=()
-    local earlier_cur="" id pub title pkg fixed have
+    local earlier_cur="" id pub title pkg fixed have av old_id="" old_av=""
     : >"$NEWSTATE/open-usns"
-    add_earlier() {
+    add_earlier() {   # av: the notice's attack vector
         if [ "$id" != "$earlier_cur" ]; then
             earlier_cur=$id
-            earlier+=("G$US$id ($pub) $title")
+            earlier+=("G$US$id ($pub) $title [$(av_text "$av")]")
         fi
-        earlier+=("R${US}UPDATE NEEDED$US$pkg$US$have$US$fixed$US$(usn_advice "$pkg" "$fixed")")
-        N_USN_ACTION=$((N_USN_ACTION + 1))
-        printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$pub" "$title" "$pkg" "$fixed" >>"$NEWSTATE/open-usns"
+        usn_row earlier
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$pub" "$title" "$pkg" "$fixed" "$av" >>"$NEWSTATE/open-usns"
+    }
+    usn_row() {   # ARRAY: adds the row for a package behind a notice; local-only notices need no action
+        local -n to=$1
+        if [ "$av" = local ]; then
+            to+=("R${US}LOCAL ONLY$US$pkg$US$have$US$fixed${US}only exploitable by someone already on this server; it installs with the next apt upgrade, no rush")
+        else
+            to+=("R${US}UPDATE NEEDED$US$pkg$US$have$US$fixed$US$(usn_advice "$pkg" "$fixed")")
+            N_USN_ACTION=$((N_USN_ACTION + 1))
+        fi
     }
     print_earlier() {
         [ ${#earlier[@]} -gt 0 ] || return 0
@@ -299,9 +351,15 @@ section_usns() {
         table_end
     }
     if [ -r "$open" ]; then
-        while IFS=$'\t' read -r id pub title pkg fixed; do
+        while IFS=$'\t' read -r id pub title pkg fixed av; do
             have=${INST[$pkg]:-}
-            [ -n "$have" ] && dpkg --compare-versions "$have" lt "$fixed" && add_earlier
+            [ -n "$have" ] && dpkg --compare-versions "$have" lt "$fixed" || continue
+            if [ -z "$av" ]; then   # saved before attack vectors were recorded: look it up once
+                [ "$id" = "${old_id:-}" ] || { old_id=$id; old_av=unknown
+                    fetch "$API/notices/$id.json" "$TMP/notice.json" && old_av=$(notice_av "$id" "$TMP/notice.json"); }
+                av=$old_av
+            fi
+            add_earlier
         done <"$open"
     fi
 
@@ -344,21 +402,22 @@ section_usns() {
             # Already reported; only relevant while seeding the open list
             [ -n "$lookback" ] && [[ ! $pub < $lookback ]] || continue
             have=${INST[$pkg]:-}
-            [ -n "$have" ] && dpkg --compare-versions "$have" lt "$fixed" && add_earlier
+            [ -n "$have" ] && dpkg --compare-versions "$have" lt "$fixed" && { av=$(notice_av "$id"); add_earlier; }
             continue
         fi
         [ -n "$cutoff" ] && [[ $pub < $cutoff ]] && continue
         if [ "$id" != "$cur" ]; then
-            flush; cur=$id
+            flush; cur=$id av=""
             block=("G$US$id ($pub) $title")
         fi
         have=${INST[$pkg]:-}
         [ -z "$have" ] && continue
         hit=1
+        # Looked up only for notices that touch an installed package
+        [ -n "$av" ] || { av=$(notice_av "$id"); block[0]+=" [$(av_text "$av")]"; }
         if dpkg --compare-versions "$have" lt "$fixed"; then
-            N_USN_ACTION=$((N_USN_ACTION + 1))
-            printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$pub" "$title" "$pkg" "$fixed" >>"$NEWSTATE/open-usns"
-            block+=("R${US}UPDATE NEEDED$US$pkg$US$have$US$fixed$US$(usn_advice "$pkg" "$fixed")")
+            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$pub" "$title" "$pkg" "$fixed" "$av" >>"$NEWSTATE/open-usns"
+            usn_row block
         else
             block+=("R${US}PATCHED$US$pkg$US$have$US$fixed${US}nothing")
         fi
@@ -429,7 +488,7 @@ fix_advice() {   # source package, fixed version, CVE; sets advice, and adds an 
 section_watchlist() {
     section "CVE watchlist ($RELEASE)"
     if ! grep -qvE '^\s*(#|$)' "$WATCHLIST" 2>/dev/null; then para "(empty: add CVE IDs to $WATCHLIST)"; return; fi
-    local prev="$STATE/watchlist" cve note pkg st desc key old mark have lp label detail advice any
+    local prev="$STATE/watchlist" cve note pkg st desc key old mark have lp label detail advice any av
     touch "$prev" "$NEWSTATE/watchlist"
     lp=$(canonical-livepatch status --verbose 2>/dev/null)
     table_start '      %-14s %-20s %s' "Status|Package|Detail"
@@ -438,7 +497,9 @@ section_watchlist() {
         if ! fetch "$API/cves/$cve.json" "$TMP/cve.json"; then
             ERRORS+=("could not fetch $cve"); row "ERROR" "$cve" "could not fetch Ubuntu's CVE data"; continue
         fi
-        group_row "$cve [$(jq -r '.priority // "?"' "$TMP/cve.json")]${note:+ $note}"
+        av=$(cve_av_json "$TMP/cve.json")
+        [ "$av" = unknown ] || grep -q "^$cve"$'\t' "$NEWSTATE/cve-av" || printf '%s\t%s\n' "$cve" "$av" >>"$NEWSTATE/cve-av"
+        group_row "$cve [$(jq -r '.priority // "?"' "$TMP/cve.json"), $(av_text "$av")]${note:+ $note}"
         any=0
         while IFS=$'\t' read -r pkg st desc; do
             [ -n "${SRCVER[$pkg]:-}" ] || continue   # source package not installed

@@ -27,6 +27,9 @@ MAILFROM=root
 #DOCKER_CVE_SEVERITY=CRITICAL
 #DOCKER_CVE_SKIP_PKGS=linux-libc-dev
 #DOCKER_CVE_ACCEPT=
+#DOCKER_CVE_LOCAL=ignore   # CVEs only exploitable by someone already on the machine: ignore or report
+#DOCKER_CVE_EPSS=0.1       # EPSS score from which a remote CVE counts as likely to be exploited
+#DOCKER_CVE_PROXY_CONF=    # web server configs to find public containers in (default: Caddy, nginx, Apache)
 #TRIVY_CACHE_DIR=
 # Host apps table: where WHAT TO DO points for update steps, and releases not to
 # recommend (one app=version|reason per line).
