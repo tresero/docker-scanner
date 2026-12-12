@@ -75,11 +75,23 @@ Point `-dir` only at compose projects you trust, such as your own stacks. The sc
 - Text, Markdown, HTML, or JSON reports
 - Single binary, no runtime dependencies
 
+## Daily security email for a server
+
+[`scripts/security-report/`](scripts/security-report/) holds `security-report`, a daily security email for an Ubuntu server. It covers the whole server, with docker-scanner as one part:
+
+- Pending apt updates, and Ubuntu security notices for installed packages, each marked remote or local
+- A CVE watchlist, the running kernel against the newest installed one, and Livepatch
+- docker-scanner's table of Docker images
+- With add-ons: apps installed from upstream releases (MediaWiki, Roundcube, phpMyAdmin, CiviCRM, PostgREST), and CVEs in the images of running containers, scanned with Trivy. Each image CVE is checked against CISA's list of exploited CVEs and EPSS, and the report says whether the container is public and whether to upgrade now or wait.
+- Refused logins on password-protected sites behind Caddy
+
+It is set up in one config file; its README has a [Customizing](scripts/security-report/README.md#customizing) table and the install steps.
+
 ## Documentation
 
 - **[Concepts](docs/concepts.md)** — How version detection works, what counts as a pinned tag, the 72-hour rule, supported registries
 - **[Version source overrides](docs/overrides.md)** — Optional override system for images where registry-based detection doesn't work
-- **[Automated scanning with email](docs/automation.md)** — A daily security email for an Ubuntu server, with docker-scanner covering its Docker images and add-ons for checks only some servers need (apps installed from upstream releases, such as MediaWiki or CiviCRM)
+- **[Automated scanning with email](docs/automation.md)** — `security-report`, a daily security email for a whole Ubuntu server (updates, security notices, kernel, Docker images and their CVEs, host apps, refused logins), with add-ons for checks only some servers need
 - **[Architecture and contributing](docs/architecture.md)** — Project structure, how to add registries, security checks, output formats
 
 ## License

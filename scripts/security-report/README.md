@@ -7,6 +7,7 @@ A daily security email for one Ubuntu server. It starts with a **WHAT TO DO** li
 - **CVE watchlist:** each CVE in `cve-watchlist`, checked against Ubuntu's CVE feed and the installed version. FIX INSTALLED means Ubuntu names a fixed version (status `pending`, no USN yet) and that version is installed. Each CVE's heading also says remote or local; watched CVEs are reported either way.
 - **Kernel:** the running kernel compared with the newest installed one (is a reboot needed?), and Livepatch status.
 - **Docker images:** a table from docker-scanner with Status, App, Container (running, exited with its code, not created), Image, Running (the version) and Set tag to, sorted by compose folder. In the HTML email, each row's notes sit on a full-width line under it so the table fits the page. Images with nothing to report are listed under the table, and it says when they are all running. Each security issue is listed once: on its service, or on a row of its own for an issue about the whole compose file, such as a missing `.env`.
+- **Docker image CVEs** (with the `docker-cves.sh` add-on): CVEs with a fix in the images of running containers, what fixes each image, and whether to act now or wait. See **Docker image CVEs** under **Add-ons**.
 - **Host apps:** apps installed from upstream releases, which apt never updates, compared with the newest release. Each app is checked by an add-on (see **Add-ons**); without any, the section is left out.
 - **Logins refused:** 401 responses in the last 24 hours on the sites in `AUTH_SITES`, read from Caddy's JSON access log in `CADDY_LOG_DIR`, per `client_ip`. Split into wrong passwords (a password was sent) and no password (the normal prompt, or a scanner trying paths). An IP with `LOGIN_FAIL_WARN` or more wrong passwords that never logged in shows WORTH A LOOK, and WHAT TO DO adds `LOGIN_BLOCK_HINT` if set. Left out unless `AUTH_SITES` and `CADDY_LOG_DIR` are both set.
 
@@ -39,6 +40,39 @@ systemctl start security-report.service   # a real run, the same as the timer's
 
 Run it as root. Every mode runs `apt-get update` first.
 
+## Customizing
+
+Nothing in the script needs editing. Settings go in `/etc/security-report/config`, a shell file the script reads (all variables are under **Settings**, and each add-on's under **Add-ons**). CVEs to watch go in `cve-watchlist`. Checks of your own go in add-ons. After a change, run `security-report --stdout` and read the result.
+
+| To | How |
+|---|---|
+| Change who gets the email | `MAILTO`, `MAILFROM` |
+| Change when it runs | `OnCalendar=` in `/etc/systemd/system/security-report.timer`, then `systemctl daemon-reload` |
+| Follow a CVE that has no notice yet | Add its ID to `cve-watchlist`, with a note after it |
+| Report refused logins on password-protected sites | `AUTH_SITES` and `CADDY_LOG_DIR`; `LOGIN_FAIL_WARN` sets how many wrong passwords count, `LOGIN_BLOCK_HINT` what WHAT TO DO says about them |
+| Leave out the Docker images table | `DOCKER_SCANNER_ENV=` |
+| Change how long a new image must be out before it's recommended | `SAFE_DAYS` in docker-scanner's `.env` (default 3 days) |
+| Check an app installed from upstream releases | Install its add-on (MediaWiki, Roundcube, phpMyAdmin, CiviCRM, PostgREST) and set its folder |
+| Skip a host app release you know is bad | `HOSTAPP_HOLD`, one `app=version\|reason` per line. The row shows DEFERRED with your reason and no action; the next release is reported as usual |
+| Point host app updates at your own steps | `HOSTAPP_STEPS` |
+| Scan Docker images for CVEs | Install `docker-cves.sh` and Trivy |
+| Stop a Docker CVE you've looked into from being reported | `DOCKER_CVE_ACCEPT`, one `image\|CVE\|reason` per line. The row turns yellow, shows your reason, and leaves the subject line |
+| Also report HIGH CVEs in Docker images | `DOCKER_CVE_SEVERITY=CRITICAL,HIGH` |
+| See Docker CVEs that only a local user could exploit | `DOCKER_CVE_LOCAL=report` |
+| Change when a CVE counts as likely to be exploited | `DOCKER_CVE_EPSS` (default `0.1`, a 10% chance in the next 30 days) |
+| Tell it where your web server config is, to find public containers | `DOCKER_CVE_PROXY_CONF` |
+| Add a check of your own | Write an add-on (see **Writing one** under **Add-ons**) |
+
+A setting with several entries goes in double quotes, one entry per line. For example (the image names, CVEs and reasons are your own):
+
+```
+DOCKER_CVE_ACCEPT="mariadb:*|CVE-2025-68121|gosu, used only at container start
+myapp:*|CVE-2026-12345|the affected module isn't loaded"
+HOSTAPP_HOLD="roundcube=1.7.1|breaks the login page"
+```
+
+An image pattern such as `mariadb:*` covers every tag. Once an image no longer has the CVE, its line does nothing. Remove it then, so it can't hide the same CVE in a later image.
+
 ## Add-ons
 
 Checks that only some servers need live in add-ons, not in the script. An add-on is a bash file named `*.sh` in the add-ons folder (`ADDONS_DIR`, default `/etc/security-report/addons.d`). They are loaded in name order, so a number prefix (`10-mediawiki.sh`) sets the order of the rows. Without add-ons, the report has only the general sections.
@@ -52,7 +86,7 @@ Ready-made add-ons are in `addons/` in the repository. Each is off until you cop
 | `phpmyadmin.sh` | `PHPMYADMIN_DIR` | newest in the branch from phpmyadmin.net's version.json |
 | `civicrm.sh` | `CIVICRM_DIR` | newest stable release on latest.civicrm.org; red when a newer release is flagged security or its message mentions security. `CIVICRM_DIR` is the folder holding `xml/version.xml`, or `core/xml/version.xml` for Standalone. |
 | `postgrest.sh` | `POSTGREST_BIN` | the binary's `--version` against the newest GitHub release in its major version (older majors still get releases; a newer major is noted); red when the notes of a newer release in the branch mention security or a CVE |
-| `docker-cves.sh` | `DOCKER_CVE_SEVERITY` (default `CRITICAL`), `DOCKER_CVE_SKIP_PKGS` (default `linux-libc-dev`), `DOCKER_CVE_ACCEPT` (`image\|CVE\|reason` per line, image may be a pattern such as `mariadb:*`), `DOCKER_CVE_LOCAL` (`ignore`, the default, or `report`), `DOCKER_CVE_EPSS` (default `0.1`), `DOCKER_CVE_PROXY_CONF` (default: `/etc/caddy/Caddyfile`, the Caddyfile of a running Caddy container, `/etc/nginx/sites-enabled/*`, `/etc/apache2/sites-enabled/*`), `TRIVY_CACHE_DIR` | its own section: CVEs with a fix in the images of running containers, scanned with [Trivy](https://trivy.dev) (must be installed; about 3 seconds per image). Each CVE says remote or local, from its CVSS vectors (local only when every source says local or physical). For each image it says what fixes it, from docker-scanner's results: an upgrade or a newer build (red SECURITY, with the commands), a rebuild for images built here, or nothing yet (yellow WAITING FOR FIX), and which CVEs the newer image actually fixes (scanned from the registry). Remote CVEs are also checked against [CISA's list of exploited CVEs](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) (KEV) and their [EPSS](https://www.first.org/epss/) score, and each image says whether it is public: a web server config proxies to the container (by its loopback port, container name or compose service), or Docker publishes a port on all interfaces. A newer image that is still inside docker-scanner's safe-days wait shows red UPGRADE NOW when it fixes a remote CVE that is on the KEV list or at `DOCKER_CVE_EPSS` or above, and the container is public: the known risk outweighs the wait. With no fixed image yet, such a CVE in a public container turns the row red with advice to limit access; in a container nothing outside reaches, the wait stands. Local-only CVEs show grey LOCAL ONLY with no action, unless `DOCKER_CVE_LOCAL=report`; accepted CVEs show yellow. Neither is in the subject line. |
+| `docker-cves.sh` | see **Docker image CVEs** below | CVEs with a fix in the images of running containers, scanned with Trivy, in a section of its own |
 
 To turn one on:
 ```
@@ -61,6 +95,27 @@ install -o root -g root -m 644 addons/civicrm.sh /etc/security-report/addons.d/4
 echo 'CIVICRM_DIR=/var/www/civicrm' >> /etc/security-report/config
 security-report --stdout
 ```
+
+### Docker image CVEs (`docker-cves.sh`)
+
+It needs [Trivy](https://trivy.dev) and takes about 3 seconds per image. It lists CVEs that have a fixed package, in the images of running containers, at `DOCKER_CVE_SEVERITY`.
+
+- **Remote or local:** from each CVE's CVSS vectors. A CVE is local only when every source says local or physical. Local-only CVEs show grey LOCAL ONLY with no action, unless `DOCKER_CVE_LOCAL=report`.
+- **What fixes it:** from docker-scanner's results: an upgrade or a newer build (red SECURITY, with the commands), a rebuild for images built here, or nothing yet (yellow WAITING FOR FIX). The newer image is scanned from the registry to show which CVEs it actually fixes.
+- **Exploited:** remote CVEs are checked against [CISA's list of exploited CVEs](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) (KEV) and their [EPSS](https://www.first.org/epss/) score.
+- **Public:** a web server config proxies to the container (by its loopback port, container name or compose service), or Docker publishes a port on all interfaces.
+- **Not waiting:** a newer image still inside docker-scanner's safe days shows red UPGRADE NOW when it fixes a remote CVE that is on the KEV list or at `DOCKER_CVE_EPSS` or above, and the container is public: the known risk outweighs the wait. With no fixed image yet, such a CVE in a public container turns the row red with advice to limit access. In a container nothing outside reaches, the wait stands.
+- **Accepted:** CVEs in `DOCKER_CVE_ACCEPT` show yellow with your reason. Neither accepted nor local-only CVEs are in the subject line.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `DOCKER_CVE_SEVERITY` | `CRITICAL` | Trivy severities to report, comma-separated (`CRITICAL,HIGH`) |
+| `DOCKER_CVE_SKIP_PKGS` | `linux-libc-dev` | Packages never reported, space-separated (kernel headers, which a container never runs) |
+| `DOCKER_CVE_ACCEPT` | empty | CVEs you've decided to live with, one `image\|CVE\|reason` per line; the image may be a pattern such as `mariadb:*` |
+| `DOCKER_CVE_LOCAL` | `ignore` | `report` lists local-only CVEs like remote ones |
+| `DOCKER_CVE_EPSS` | `0.1` | EPSS score from which a remote CVE counts as likely to be exploited |
+| `DOCKER_CVE_PROXY_CONF` | Caddy, nginx, Apache | Web server configs to find public containers in. By default `/etc/caddy/Caddyfile`, the Caddyfile of a running Caddy container, `/etc/nginx/sites-enabled/*` and `/etc/apache2/sites-enabled/*` |
+| `TRIVY_CACHE_DIR` | Trivy's own | Trivy's database and cache folder |
 
 Add-ons run as root. The folder and each file must be owned by root and not writable by group or others (a symlink's target is checked); anything else is skipped and listed under Errors. Copy add-ons rather than linking to a checkout that other users can write to.
 
